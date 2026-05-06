@@ -447,9 +447,9 @@ function runPrint(args, projects) {
     return String(a.id).localeCompare(String(b.id));
   });
 
-  console.log(pad('PROJECT', 12) + pad('ID', 10) + pad('STATUS', 14) + pad('PRI', 5) + 'TITLE');
+  console.log(pad('PROJECT', 12) + pad('ID', 10) + pad('STATUS', 14) + pad('PRI', 8) + 'TITLE');
   console.log('-'.repeat(80));
-  for (const r of rows) console.log(pad(r.project, 12) + pad(r.id, 10) + pad(r.status, 14) + pad(r.priority, 5) + r.title);
+  for (const r of rows) console.log(pad(r.project, 12) + pad(r.id, 10) + pad(r.status, 14) + pad(r.priority, 8) + r.title);
   console.log('-'.repeat(80));
   console.log(`${rows.length} ticket(s) across ${new Set(rows.map(r => r.project)).size} project(s)`);
 }
