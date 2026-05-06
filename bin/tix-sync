@@ -14,21 +14,25 @@ const DONE_TAIL = 10;
 const TODO_HEAD = 20;
 
 function parseArgs(argv) {
-  const args = { status: null, project: null, milestone: null, json: false, writeIndex: false };
+  const args = { status: null, project: null, milestone: null, json: false, writeIndex: false, allMilestones: false };
   for (const a of argv.slice(2)) {
     if (a.startsWith('--status=')) args.status = a.slice(9);
     else if (a.startsWith('--project=')) args.project = a.slice(10);
     else if (a.startsWith('--milestone=')) args.milestone = a.slice(12);
     else if (a === '--json') args.json = true;
     else if (a === '--write-index') args.writeIndex = true;
+    else if (a === '--all-milestones') args.allMilestones = true;
     else if (a === '-h' || a === '--help') {
       console.log(`tix-sync — aggregate tickets across tracked projects
 
 Usage:
   tix-sync [--status=<s>] [--project=<slug>] [--milestone=<id>] [--json]
-  tix-sync --write-index           # regenerate INDEX.md (hub) + backlog/INDEX.md + backlog/CURRENT (each project)
+  tix-sync --write-index [--all-milestones]
+  tix-sync --all-milestones        # include closed milestones in INDEX output
 
-Reads projects.yml, walks each project's backlog dir.`);
+Reads projects.yml, walks each project's backlog dir.
+
+By default, INDEX shows only open milestones (status not in completed/cancelled/archived).`);
       process.exit(0);
     }
   }
@@ -122,6 +126,12 @@ function walkSubdir(dir) {
   return out;
 }
 
+function formatDate(v) {
+  if (!v) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  return String(v);
+}
+
 function parseDocLike(file) {
   try {
     const fm = matter(fs.readFileSync(file, 'utf8'));
@@ -132,12 +142,42 @@ function parseDocLike(file) {
       title: d.title || base,
       category: d.category || d.type || '',
       status: d.status || '',
+      milestone: d.milestone || '',
+      target_date: formatDate(d.target_date),
       tags: Array.isArray(d.tags) ? d.tags : [],
       created: d.created_date || d.created || '',
       updated: d.updated_date || d.updated || '',
+      body: fm.content || '',
       file,
     };
   } catch { return null; }
+}
+
+// Pull first non-empty paragraph after a "## Goal" or "## Objective" heading,
+// or the first paragraph of the body. Used to surface milestone intent in INDEX.
+function extractGoal(body, max = 280) {
+  if (!body) return '';
+  const headingRe = /^##+\s*(?:Goal|Objective|Objetivo)\s*$/im;
+  const m = body.match(headingRe);
+  let slice = m ? body.slice(m.index + m[0].length) : body;
+  // Take until next heading
+  slice = slice.split(/^##\s/m)[0];
+  // First non-empty paragraph
+  const para = slice.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean)[0] || '';
+  const oneline = para.replace(/\s+/g, ' ').trim();
+  return oneline.length > max ? oneline.slice(0, max - 1).trimEnd() + '…' : oneline;
+}
+
+function progressBar(done, total, width = 14) {
+  if (!total) return '[' + ' '.repeat(width) + ']   0%';
+  const pct = Math.round((done / total) * 100);
+  const filled = Math.round((done / total) * width);
+  return '[' + '█'.repeat(filled) + '░'.repeat(width - filled) + `] ${String(pct).padStart(3)}%`;
+}
+
+const CLOSED_MILESTONE_STATUSES = new Set(['completed', 'cancelled', 'canceled', 'archived', 'done', 'closed']);
+function isMilestoneClosed(m) {
+  return CLOSED_MILESTONE_STATUSES.has(String(m.status || '').toLowerCase());
 }
 
 function collectAll(projects, filter = {}) {
@@ -181,7 +221,7 @@ function summarizeByMilestone(tickets) {
   return out;
 }
 
-function buildProjectIndex(projectSlug, projectName, tickets, extras = {}) {
+function buildProjectIndex(projectSlug, projectName, tickets, extras = {}, opts = {}) {
   const inProg = tickets.filter(t => t.status === 'in_progress');
   const review = tickets.filter(t => t.status === 'review');
   const blocked = tickets.filter(t => t.status === 'blocked');
@@ -228,27 +268,53 @@ function buildProjectIndex(projectSlug, projectName, tickets, extras = {}) {
   else lines.push('- (none)');
   lines.push('');
 
-  // Milestones rollup
+  // Milestones rollup — open by default, closed shown only by count.
   const milestoneSummary = summarizeByMilestone(tickets);
   const milestonesMeta = extras.milestones || [];
-  if (milestoneSummary.size > 0 || milestonesMeta.length > 0) {
-    lines.push('## By milestone');
+  const openMilestones = opts.allMilestones ? milestonesMeta : milestonesMeta.filter(m => !isMilestoneClosed(m));
+  const closedMilestones = opts.allMilestones ? [] : milestonesMeta.filter(m => isMilestoneClosed(m));
+  const allDocs = extras.docs || [];
+  const allDecisions = extras.decisions || [];
+
+  if (milestoneSummary.size > 0 || openMilestones.length > 0) {
+    lines.push(opts.allMilestones ? '## Milestones (all)' : '## Open milestones');
     lines.push('');
     const seen = new Set();
-    for (const m of milestonesMeta) {
+    for (const m of openMilestones) {
       const sum = milestoneSummary.get(m.id) || { total: 0, done: 0, in_progress: 0, todo: 0 };
       const target = m.target_date ? ` (target ${m.target_date})` : '';
       const status = m.status ? ` [${m.status}]` : '';
-      lines.push(`- **${m.id}** — ${m.title}${target}${status}: ${sum.done || 0} done · ${sum.in_progress || 0} in-progress · ${sum.todo || 0} todo · ${sum.total} total`);
+      const bar = progressBar(sum.done || 0, sum.total || 0);
+      lines.push(`### ${m.id} — ${m.title}${target}${status}`);
+      lines.push('');
+      lines.push(`${bar}  ${sum.done || 0} done · ${sum.in_progress || 0} in-progress · ${sum.todo || 0} todo · ${sum.total} total`);
+      const goal = extractGoal(m.body);
+      if (goal) { lines.push(''); lines.push(`> ${goal}`); }
+      // Attached docs / decisions (frontmatter `milestone: <id>`)
+      const attachedDocs = allDocs.filter(d => d.milestone === m.id);
+      const attachedDecisions = allDecisions.filter(d => d.milestone === m.id);
+      if (attachedDocs.length || attachedDecisions.length) {
+        lines.push('');
+        if (attachedDocs.length) lines.push(`Docs: ${attachedDocs.map(d => `${d.id} (${d.title})`).join(', ')}`);
+        if (attachedDecisions.length) lines.push(`Decisions: ${attachedDecisions.map(d => `${d.id} (${d.title})`).join(', ')}`);
+      }
+      lines.push('');
       seen.add(m.id);
     }
     for (const [id, sum] of milestoneSummary) {
       if (seen.has(id) || id === '(unassigned)') continue;
-      lines.push(`- **${id}** _(no milestone file)_: ${sum.done || 0} done · ${sum.in_progress || 0} in-progress · ${sum.todo || 0} todo · ${sum.total} total`);
+      // Stray tickets reference a milestone with no file (or one we don't render here, e.g., closed)
+      const closedHit = closedMilestones.find(m => m.id === id);
+      if (closedHit) continue;
+      lines.push(`- **${id}** _(no milestone file)_: ${progressBar(sum.done || 0, sum.total || 0)}  ${sum.done || 0} done · ${sum.in_progress || 0} in-progress · ${sum.todo || 0} todo · ${sum.total} total`);
     }
     if (milestoneSummary.has('(unassigned)')) {
       const sum = milestoneSummary.get('(unassigned)');
-      lines.push(`- _(unassigned)_: ${sum.total} ticket(s)`);
+      lines.push(`_Unassigned_: ${sum.total} ticket(s)`);
+    }
+    if (closedMilestones.length) {
+      lines.push('');
+      lines.push(`_${closedMilestones.length} closed milestone(s) hidden — see \`backlog/milestones/\` or run with \`--all-milestones\`._`);
     }
     lines.push('');
   }
@@ -311,7 +377,7 @@ function buildCurrentPointer(projectSlug, tickets) {
   return lines.join('\n');
 }
 
-function buildHubIndex(projects, allTickets, milestones = {}, docs = {}, decisions = {}) {
+function buildHubIndex(projects, allTickets, milestones = {}, docs = {}, decisions = {}, opts = {}) {
   const byProject = new Map();
   for (const t of allTickets) {
     if (!byProject.has(t.project)) byProject.set(t.project, []);
@@ -347,22 +413,28 @@ function buildHubIndex(projects, allTickets, milestones = {}, docs = {}, decisio
     blocked.forEach(t => lines.push(`- **${t.project}** ${t.id} ${t.title}`));
     lines.push('');
   }
-  // Milestones across projects
+  // Milestones across projects — open by default
   const allMilestones = [];
+  let closedCount = 0;
   for (const p of projects) {
     const ms = milestones[p.slug] || [];
-    for (const m of ms) allMilestones.push({ project: p.slug, projectName: p.name, ...m });
+    for (const m of ms) {
+      if (!opts.allMilestones && isMilestoneClosed(m)) { closedCount++; continue; }
+      allMilestones.push({ project: p.slug, projectName: p.name, ...m });
+    }
   }
   if (allMilestones.length) {
-    lines.push(`## Milestones across projects`);
+    lines.push(opts.allMilestones ? `## Milestones across projects (all)` : `## Open milestones across projects`);
     lines.push('');
     for (const m of allMilestones) {
       const projectTickets = (byProject.get(m.project) || []).filter(t => t.milestone === m.id);
       const done = projectTickets.filter(t => t.status === 'done').length;
       const total = projectTickets.length;
       const target = m.target_date ? ` (target ${m.target_date})` : '';
-      lines.push(`- **${m.project}** ${m.id} — ${m.title}${target}: ${done}/${total} done`);
+      lines.push(`- **${m.project}** ${m.id} — ${m.title}${target}: ${progressBar(done, total)}  ${done}/${total} done`);
     }
+    if (closedCount) lines.push('');
+    if (closedCount) lines.push(`_${closedCount} closed milestone(s) hidden across projects._`);
     lines.push('');
   }
 
@@ -400,7 +472,7 @@ function writeIfChanged(file, content) {
   return true;
 }
 
-function runWriteIndex(projects) {
+function runWriteIndex(projects, opts = {}) {
   const { tickets, warnings, milestones, docs, decisions } = collectAll(projects);
   for (const w of warnings) console.error(w);
 
@@ -416,10 +488,10 @@ function runWriteIndex(projects) {
       docs: docs[p.slug] || [],
       decisions: decisions[p.slug] || [],
     };
-    if (writeIfChanged(idxPath, buildProjectIndex(p.slug, p.name, projectTickets, extras))) written.push(idxPath);
+    if (writeIfChanged(idxPath, buildProjectIndex(p.slug, p.name, projectTickets, extras, opts))) written.push(idxPath);
     if (writeIfChanged(curPath, buildCurrentPointer(p.slug, projectTickets))) written.push(curPath);
   }
-  if (writeIfChanged(HUB_INDEX, buildHubIndex(projects, tickets, milestones, docs, decisions))) written.push(HUB_INDEX);
+  if (writeIfChanged(HUB_INDEX, buildHubIndex(projects, tickets, milestones, docs, decisions, opts))) written.push(HUB_INDEX);
 
   if (written.length === 0) console.log('(indices already up-to-date)');
   else { console.log('Wrote:'); written.forEach(f => console.log(`  ${f}`)); }
@@ -457,7 +529,7 @@ function runPrint(args, projects) {
 function main() {
   const args = parseArgs(process.argv);
   const projects = loadRegistry();
-  if (args.writeIndex) runWriteIndex(projects);
+  if (args.writeIndex) runWriteIndex(projects, { allMilestones: args.allMilestones });
   else runPrint(args, projects);
 }
 
