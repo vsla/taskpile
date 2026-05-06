@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+// tix-recur — clone a recipe template into a project's backlog as a new ticket.
+// Lookup order: <project>/backlog/recipes/<name>.md, then hub recipes/<name>.md.
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const yaml = require('js-yaml');
+const matter = require('gray-matter');
+
+const HUB_ROOT = path.resolve(__dirname, '..');
+const REGISTRY = path.join(HUB_ROOT, 'projects.yml');
+const HUB_RECIPES = path.join(HUB_ROOT, 'recipes');
+
+function loadProjects() {
+  const doc = yaml.load(fs.readFileSync(REGISTRY, 'utf8'));
+  return doc.projects || [];
+}
+
+function findProject(slug) {
+  const projects = loadProjects();
+  const p = projects.find(p => p.slug === slug);
+  if (!p) {
+    console.error(`Unknown project: ${slug}. Known: ${projects.map(p => p.slug).join(', ')}`);
+    process.exit(1);
+  }
+  return p;
+}
+
+function isoWeek(d = new Date()) {
+  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((date - yearStart) / 86400000 + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+function expandPlaceholders(s) {
+  const now = new Date();
+  return String(s ?? '')
+    .replace(/\{\{date\}\}/g, now.toISOString().slice(0, 10))
+    .replace(/\{\{week\}\}/g, isoWeek(now))
+    .replace(/\{\{iso_week\}\}/g, isoWeek(now));
+}
+
+function listRecipes(project) {
+  const dirs = [];
+  if (project) {
+    const projDir = path.join(project.path, project.backlog_dir || 'backlog', 'recipes');
+    if (fs.existsSync(projDir)) dirs.push({ scope: 'project', dir: projDir });
+  }
+  if (fs.existsSync(HUB_RECIPES)) dirs.push({ scope: 'hub', dir: HUB_RECIPES });
+
+  const out = [];
+  const seen = new Set();
+  for (const { scope, dir } of dirs) {
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.md') || f === 'README.md') continue;
+      const name = f.replace(/\.md$/, '');
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const full = path.join(dir, f);
+      try {
+        const fm = matter(fs.readFileSync(full, 'utf8'));
+        out.push({ name, scope, path: full, title: fm.data.title || name, milestone: fm.data.milestone || '', labels: fm.data.labels || [] });
+      } catch {}
+    }
+  }
+  return out;
+}
+
+function findRecipe(name, project) {
+  const candidates = [
+    path.join(project.path, project.backlog_dir || 'backlog', 'recipes', `${name}.md`),
+    path.join(HUB_RECIPES, `${name}.md`),
+  ];
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  console.error(`Recipe not found: ${name}`);
+  console.error(`Searched:\n  ${candidates.join('\n  ')}`);
+  process.exit(1);
+}
+
+function parseRecipe(file) {
+  const raw = fs.readFileSync(file, 'utf8');
+  const fm = matter(raw);
+  return { meta: fm.data || {}, body: fm.content.trim() };
+}
+
+function bodyForCreate(body) {
+  // gray-matter strips frontmatter; pass body to backlog task create as --description.
+  return body;
+}
+
+function priorityForCli(p) {
+  // Backlog.md accepts: high, medium, low
+  if (!p) return null;
+  const v = String(p).toLowerCase();
+  if (['high', 'medium', 'low'].includes(v)) return v;
+  if (v === 'p0' || v === 'p1') return 'high';
+  if (v === 'p2') return 'medium';
+  if (v === 'p3') return 'low';
+  return null;
+}
+
+function runBacklog(cwd, args) {
+  return execFileSync('backlog', args, { cwd, encoding: 'utf8' });
+}
+
+function runRecipe(name, project, opts = {}) {
+  const file = findRecipe(name, project);
+  const { meta, body } = parseRecipe(file);
+
+  const title = expandPlaceholders(meta.title || name);
+  const description = expandPlaceholders(body);
+  const priority = priorityForCli(meta.priority);
+
+  const args = ['task', 'create', title, '--description', description];
+  if (priority) args.push('--priority', priority);
+  if (Array.isArray(meta.labels) && meta.labels.length) args.push('--labels', meta.labels.join(','));
+  if (meta.milestone) args.push('--milestone', String(meta.milestone));
+
+  const out = runBacklog(project.path, args);
+  console.log(out.trim());
+
+  // Capture created task id from output: "Created task TASK-N"
+  const m = out.match(/Created task\s+(TASK-\d+)/i);
+  if (m) {
+    const taskId = m[1];
+    // Tag the new ticket with `recipe: <name>` for provenance via add-label.
+    try {
+      runBacklog(project.path, ['task', 'edit', taskId, '--add-label', `recipe-${name}`]);
+    } catch {}
+  }
+}
+
+function parseArgs(argv) {
+  const args = { cmd: null, recipe: null, project: null };
+  const rest = argv.slice(2);
+  if (rest[0] === 'list' || rest[0] === 'run') {
+    args.cmd = rest.shift();
+  } else if (rest[0] === '-h' || rest[0] === '--help') {
+    args.cmd = 'help';
+  }
+  if (args.cmd === 'run') args.recipe = rest.shift();
+  for (const a of rest) {
+    if (a.startsWith('--project=')) args.project = a.slice(10);
+  }
+  return args;
+}
+
+function main() {
+  const args = parseArgs(process.argv);
+  if (!args.cmd || args.cmd === 'help') {
+    console.log(`tix-recur — clone a recipe template into a project's backlog
+
+Usage:
+  tix-recur list [--project=<slug>]
+  tix-recur run <recipe> --project=<slug>
+
+Lookup order:
+  1. <project>/backlog/recipes/<name>.md   (project-specific)
+  2. recipes/<name>.md                      (hub-level)
+
+Title placeholders: {{date}}, {{week}}, {{iso_week}}.`);
+    process.exit(args.cmd === 'help' ? 0 : 1);
+  }
+
+  if (args.cmd === 'list') {
+    const project = args.project ? findProject(args.project) : null;
+    const recipes = listRecipes(project);
+    if (recipes.length === 0) { console.log('(no recipes)'); return; }
+    console.log('SCOPE   NAME                   MILESTONE       TITLE');
+    console.log('-'.repeat(80));
+    for (const r of recipes) {
+      const labels = r.labels.length ? ` [${r.labels.join(',')}]` : '';
+      console.log(`${r.scope.padEnd(8)}${r.name.padEnd(23)}${(r.milestone || '-').padEnd(16)}${r.title}${labels}`);
+    }
+    return;
+  }
+
+  if (args.cmd === 'run') {
+    if (!args.recipe) { console.error('Missing recipe name. Usage: tix-recur run <recipe> --project=<slug>'); process.exit(1); }
+    if (!args.project) { console.error('Missing --project=<slug>'); process.exit(1); }
+    const project = findProject(args.project);
+    runRecipe(args.recipe, project);
+    return;
+  }
+}
+
+main();

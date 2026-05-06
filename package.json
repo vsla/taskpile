@@ -1,0 +1,54 @@
+{
+  "name": "tix-hub",
+  "version": "0.1.0",
+  "description": "AI-native project tracking. Markdown tickets in each repo, central hub aggregates them. Built on Backlog.md.",
+  "license": "MIT",
+  "author": "Victor Attar",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/REPLACE_ME/tix.git"
+  },
+  "keywords": [
+    "tickets",
+    "kanban",
+    "backlog.md",
+    "claude-code",
+    "cursor",
+    "ai",
+    "llm",
+    "project-management",
+    "markdown"
+  ],
+  "bin": {
+    "tix": "bin/tix",
+    "tix-sync": "bin/tix-sync",
+    "tix-recur": "bin/tix-recur",
+    "tix-capabilities": "bin/tix-capabilities",
+    "tix-init": "bin/tix-init"
+  },
+  "scripts": {
+    "sync": "node bin/tix-sync",
+    "tix": "node bin/tix"
+  },
+  "files": [
+    "bin/",
+    "recipes/",
+    "docs/",
+    ".claude/skills/",
+    "projects.example.yml",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md"
+  ],
+  "dependencies": {
+    "gray-matter": "^4.0.3",
+    "js-yaml": "^4.1.0"
+  },
+  "peerDependencies": {
+    "backlog.md": ">=1.45.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

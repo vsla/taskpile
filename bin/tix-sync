@@ -1,0 +1,464 @@
+#!/usr/bin/env node
+// tix-sync — aggregate Backlog.md tickets across projects listed in projects.yml.
+// Source of truth: each project's backlog/ dir. This script only reads (or writes derived index files with --write-index).
+
+const fs = require('fs');
+const path = require('path');
+const yaml = require('js-yaml');
+const matter = require('gray-matter');
+
+const HUB_ROOT = path.resolve(__dirname, '..');
+const REGISTRY = path.join(HUB_ROOT, 'projects.yml');
+const HUB_INDEX = path.join(HUB_ROOT, 'INDEX.md');
+const DONE_TAIL = 10;
+const TODO_HEAD = 20;
+
+function parseArgs(argv) {
+  const args = { status: null, project: null, milestone: null, json: false, writeIndex: false };
+  for (const a of argv.slice(2)) {
+    if (a.startsWith('--status=')) args.status = a.slice(9);
+    else if (a.startsWith('--project=')) args.project = a.slice(10);
+    else if (a.startsWith('--milestone=')) args.milestone = a.slice(12);
+    else if (a === '--json') args.json = true;
+    else if (a === '--write-index') args.writeIndex = true;
+    else if (a === '-h' || a === '--help') {
+      console.log(`tix-sync — aggregate tickets across tracked projects
+
+Usage:
+  tix-sync [--status=<s>] [--project=<slug>] [--milestone=<id>] [--json]
+  tix-sync --write-index           # regenerate INDEX.md (hub) + backlog/INDEX.md + backlog/CURRENT (each project)
+
+Reads projects.yml, walks each project's backlog dir.`);
+      process.exit(0);
+    }
+  }
+  return args;
+}
+
+function loadRegistry() {
+  if (!fs.existsSync(REGISTRY)) {
+    console.error(`No projects.yml at ${REGISTRY}`);
+    process.exit(1);
+  }
+  const doc = yaml.load(fs.readFileSync(REGISTRY, 'utf8'));
+  return doc.projects || [];
+}
+
+// Only walk ticket-bearing subdirs (tasks/, drafts/, archive/, completed/).
+// Skip docs/, decisions/, milestones/, recipes/ — those have their own collectors.
+const TICKET_DIRS = new Set(['tasks', 'drafts', 'archive', 'completed']);
+
+function walkBacklog(backlogDir) {
+  const out = [];
+  if (!fs.existsSync(backlogDir)) return out;
+  for (const sub of TICKET_DIRS) {
+    const subDir = path.join(backlogDir, sub);
+    if (!fs.existsSync(subDir)) continue;
+    for (const entry of fs.readdirSync(subDir, { withFileTypes: true })) {
+      const full = path.join(subDir, entry.name);
+      if (entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'INDEX.md') out.push(full);
+      else if (entry.isDirectory()) {
+        // recurse one more level (e.g., archive/<year>/)
+        for (const e2 of fs.readdirSync(full, { withFileTypes: true })) {
+          if (e2.isFile() && e2.name.endsWith('.md')) out.push(path.join(full, e2.name));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeStatus(s) {
+  const v = String(s ?? 'todo').trim().toLowerCase().replace(/\s+/g, '_');
+  const map = { 'to_do': 'todo', 'in_progress': 'in_progress', 'done': 'done', 'review': 'review', 'blocked': 'blocked', 'cancelled': 'cancelled', 'canceled': 'cancelled' };
+  return map[v] || v;
+}
+
+function parseTicket(file) {
+  try {
+    const raw = fs.readFileSync(file, 'utf8');
+    const fm = matter(raw);
+    const d = fm.data || {};
+    const base = path.basename(file, '.md');
+    const idMatch = base.match(/^task-(\d+)/i);
+    const id = d.id || (idMatch ? `TASK-${idMatch[1]}` : base);
+    const title = d.title || base.replace(/^task-\d+\s*-?\s*/i, '').replace(/[-_]/g, ' ');
+    const assigneeRaw = d.assignee;
+    const assignee = Array.isArray(assigneeRaw) ? assigneeRaw.join(',') : (assigneeRaw || '');
+    const labels = Array.isArray(d.labels) ? d.labels : (d.labels ? [d.labels] : []);
+    return {
+      id,
+      title,
+      status: normalizeStatus(d.status),
+      priority: (d.priority || '').toString(),
+      assignee,
+      epic: d.epic || d.parent || '',
+      milestone: d.milestone || '',
+      labels,
+      created: d.created_date || d.created || '',
+      updated: d.updated_date || d.updated || '',
+      file,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function pad(s, n) { s = String(s ?? ''); return s.length >= n ? s.slice(0, n) : s + ' '.repeat(n - s.length); }
+
+function priorityRank(p) {
+  const m = { P0: 0, P1: 1, P2: 2, P3: 3 };
+  return m[p] ?? 5;
+}
+
+function walkSubdir(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'INDEX.md' && entry.name !== 'CURRENT' && entry.name !== 'README.md') {
+      out.push(path.join(dir, entry.name));
+    }
+  }
+  return out;
+}
+
+function parseDocLike(file) {
+  try {
+    const fm = matter(fs.readFileSync(file, 'utf8'));
+    const d = fm.data || {};
+    const base = path.basename(file, '.md');
+    return {
+      id: d.id || base,
+      title: d.title || base,
+      category: d.category || d.type || '',
+      status: d.status || '',
+      tags: Array.isArray(d.tags) ? d.tags : [],
+      created: d.created_date || d.created || '',
+      updated: d.updated_date || d.updated || '',
+      file,
+    };
+  } catch { return null; }
+}
+
+function collectAll(projects, filter = {}) {
+  const all = [];
+  const milestonesByProject = {};
+  const docsByProject = {};
+  const decisionsByProject = {};
+  const warnings = [];
+  for (const p of projects) {
+    if (filter.project && p.slug !== filter.project) continue;
+    if (!fs.existsSync(p.path)) { warnings.push(`[warn] project ${p.slug}: path missing — ${p.path}`); continue; }
+    const backlogDir = path.join(p.path, p.backlog_dir || 'backlog');
+    if (!fs.existsSync(backlogDir)) { warnings.push(`[warn] project ${p.slug}: no backlog dir at ${backlogDir}`); continue; }
+    for (const f of walkBacklog(backlogDir)) {
+      const t = parseTicket(f);
+      if (!t) continue;
+      all.push({ project: p.slug, projectName: p.name, projectPath: p.path, ...t });
+    }
+    milestonesByProject[p.slug] = walkSubdir(path.join(backlogDir, 'milestones')).map(parseDocLike).filter(Boolean);
+    docsByProject[p.slug] = walkSubdir(path.join(backlogDir, 'docs')).map(parseDocLike).filter(Boolean);
+    decisionsByProject[p.slug] = walkSubdir(path.join(backlogDir, 'decisions')).map(parseDocLike).filter(Boolean);
+  }
+  return { tickets: all, warnings, milestones: milestonesByProject, docs: docsByProject, decisions: decisionsByProject };
+}
+
+function fmtRow(t) {
+  const labels = t.labels && t.labels.length ? ` [${t.labels.join(',')}]` : '';
+  const pri = t.priority ? `[${t.priority}] ` : '';
+  return `- ${t.id} ${pri}${t.title}${labels}`;
+}
+
+function summarizeByMilestone(tickets) {
+  const out = new Map();
+  for (const t of tickets) {
+    const ms = t.milestone || '(unassigned)';
+    if (!out.has(ms)) out.set(ms, { todo: 0, in_progress: 0, review: 0, blocked: 0, done: 0, cancelled: 0, total: 0 });
+    const bucket = out.get(ms);
+    bucket.total++;
+    bucket[t.status] = (bucket[t.status] || 0) + 1;
+  }
+  return out;
+}
+
+function buildProjectIndex(projectSlug, projectName, tickets, extras = {}) {
+  const inProg = tickets.filter(t => t.status === 'in_progress');
+  const review = tickets.filter(t => t.status === 'review');
+  const blocked = tickets.filter(t => t.status === 'blocked');
+  const todo = tickets.filter(t => t.status === 'todo')
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority))
+    .slice(0, TODO_HEAD);
+  const done = tickets.filter(t => t.status === 'done')
+    .sort((a, b) => String(b.updated || b.created).localeCompare(String(a.updated || a.created)))
+    .slice(0, DONE_TAIL);
+  const total = tickets.length;
+  const totalDone = tickets.filter(t => t.status === 'done').length;
+  const totalTodo = tickets.filter(t => t.status === 'todo').length;
+
+  const lines = [];
+  lines.push(`# Backlog index — ${projectName}`);
+  lines.push('');
+  lines.push(`<!-- AUTO-GENERATED by tix-sync. Do not edit by hand. Source = backlog/tasks/*.md -->`);
+  lines.push(`<!-- Regenerate: \`node /Users/victor/Dev/tix-hub/bin/tix-sync --write-index\` -->`);
+  lines.push('');
+  lines.push(`Generated: ${new Date().toISOString()}`);
+  lines.push(`Totals: ${total} tickets — ${inProg.length} in-progress, ${review.length} review, ${blocked.length} blocked, ${totalTodo} todo, ${totalDone} done.`);
+  lines.push('');
+  if (inProg.length) {
+    lines.push(`## In Progress (${inProg.length})`);
+    inProg.forEach(t => lines.push(fmtRow(t)));
+    lines.push('');
+  }
+  if (review.length) {
+    lines.push(`## Review (${review.length})`);
+    review.forEach(t => lines.push(fmtRow(t)));
+    lines.push('');
+  }
+  if (blocked.length) {
+    lines.push(`## Blocked (${blocked.length})`);
+    blocked.forEach(t => lines.push(fmtRow(t)));
+    lines.push('');
+  }
+  lines.push(`## To Do — top ${TODO_HEAD} by priority (${totalTodo} total)`);
+  if (todo.length) todo.forEach(t => lines.push(fmtRow(t)));
+  else lines.push('- (none)');
+  lines.push('');
+  lines.push(`## Recently Done — last ${DONE_TAIL} (${totalDone} total)`);
+  if (done.length) done.forEach(t => lines.push(`- ${t.id} ${t.title}`));
+  else lines.push('- (none)');
+  lines.push('');
+
+  // Milestones rollup
+  const milestoneSummary = summarizeByMilestone(tickets);
+  const milestonesMeta = extras.milestones || [];
+  if (milestoneSummary.size > 0 || milestonesMeta.length > 0) {
+    lines.push('## By milestone');
+    lines.push('');
+    const seen = new Set();
+    for (const m of milestonesMeta) {
+      const sum = milestoneSummary.get(m.id) || { total: 0, done: 0, in_progress: 0, todo: 0 };
+      const target = m.target_date ? ` (target ${m.target_date})` : '';
+      const status = m.status ? ` [${m.status}]` : '';
+      lines.push(`- **${m.id}** — ${m.title}${target}${status}: ${sum.done || 0} done · ${sum.in_progress || 0} in-progress · ${sum.todo || 0} todo · ${sum.total} total`);
+      seen.add(m.id);
+    }
+    for (const [id, sum] of milestoneSummary) {
+      if (seen.has(id) || id === '(unassigned)') continue;
+      lines.push(`- **${id}** _(no milestone file)_: ${sum.done || 0} done · ${sum.in_progress || 0} in-progress · ${sum.todo || 0} todo · ${sum.total} total`);
+    }
+    if (milestoneSummary.has('(unassigned)')) {
+      const sum = milestoneSummary.get('(unassigned)');
+      lines.push(`- _(unassigned)_: ${sum.total} ticket(s)`);
+    }
+    lines.push('');
+  }
+
+  // Docs
+  const docs = extras.docs || [];
+  if (docs.length > 0) {
+    lines.push(`## Docs (${docs.length})`);
+    lines.push('');
+    const byCat = {};
+    for (const d of docs) (byCat[d.category || 'general'] ||= []).push(d);
+    for (const cat of Object.keys(byCat).sort()) {
+      lines.push(`**${cat}**`);
+      for (const d of byCat[cat]) lines.push(`- ${d.id} — ${d.title}`);
+      lines.push('');
+    }
+  }
+
+  // Decisions / ADRs
+  const decisions = extras.decisions || [];
+  if (decisions.length > 0) {
+    lines.push(`## Decisions / ADRs (${decisions.length})`);
+    lines.push('');
+    decisions
+      .slice()
+      .sort((a, b) => String(b.created).localeCompare(String(a.created)))
+      .forEach(d => lines.push(`- ${d.id} — ${d.title}${d.status ? ` [${d.status}]` : ''}`));
+    lines.push('');
+  }
+
+  lines.push(`*See \`backlog/tasks/\` for full ticket bodies. Full archive in \`backlog/archive/\`.*`);
+  return lines.join('\n') + '\n';
+}
+
+function buildCurrentPointer(projectSlug, tickets) {
+  const inProg = tickets.filter(t => t.status === 'in_progress');
+  const lines = [];
+  lines.push(`# CURRENT — ${projectSlug}`);
+  lines.push('');
+  lines.push(`<!-- AUTO-GENERATED by tix-sync. Active ticket(s) for this project. -->`);
+  lines.push('');
+  if (inProg.length === 0) {
+    lines.push('(none in progress)');
+    lines.push('');
+    lines.push('Pick one: `backlog task list --status "To Do"`, then `backlog task edit <id> --status "In Progress"`.');
+  } else if (inProg.length === 1) {
+    const t = inProg[0];
+    lines.push(`**${t.id}** — ${t.title}`);
+    lines.push('');
+    lines.push(`File: \`${path.relative(path.dirname(t.file).split('/backlog')[0], t.file)}\``);
+    if (t.priority) lines.push(`Priority: ${t.priority}`);
+    if (t.labels && t.labels.length) lines.push(`Labels: ${t.labels.join(', ')}`);
+    if (t.assignee) lines.push(`Assignee: ${t.assignee}`);
+  } else {
+    lines.push(`Multiple tickets in progress (pick one before continuing):`);
+    lines.push('');
+    inProg.forEach(t => lines.push(fmtRow(t)));
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+function buildHubIndex(projects, allTickets, milestones = {}, docs = {}, decisions = {}) {
+  const byProject = new Map();
+  for (const t of allTickets) {
+    if (!byProject.has(t.project)) byProject.set(t.project, []);
+    byProject.get(t.project).push(t);
+  }
+  const inProg = allTickets.filter(t => t.status === 'in_progress')
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
+  const blocked = allTickets.filter(t => t.status === 'blocked');
+  const review = allTickets.filter(t => t.status === 'review');
+
+  const lines = [];
+  lines.push(`# tix-hub — cross-project index`);
+  lines.push('');
+  lines.push(`<!-- AUTO-GENERATED by \`bin/tix-sync --write-index\`. Source = each project's backlog/. -->`);
+  lines.push('');
+  lines.push(`Generated: ${new Date().toISOString()}`);
+  lines.push(`Tracked projects: ${projects.length}. Total tickets: ${allTickets.length}.`);
+  lines.push('');
+  lines.push(`## Active across all projects`);
+  lines.push('');
+  if (inProg.length === 0) lines.push('_Nothing in progress._');
+  else inProg.forEach(t => lines.push(`- **${t.project}** ${t.id} ${t.priority ? `[${t.priority}] ` : ''}${t.title}`));
+  lines.push('');
+  if (review.length) {
+    lines.push(`## Awaiting review`);
+    lines.push('');
+    review.forEach(t => lines.push(`- **${t.project}** ${t.id} ${t.title}`));
+    lines.push('');
+  }
+  if (blocked.length) {
+    lines.push(`## Blocked`);
+    lines.push('');
+    blocked.forEach(t => lines.push(`- **${t.project}** ${t.id} ${t.title}`));
+    lines.push('');
+  }
+  // Milestones across projects
+  const allMilestones = [];
+  for (const p of projects) {
+    const ms = milestones[p.slug] || [];
+    for (const m of ms) allMilestones.push({ project: p.slug, projectName: p.name, ...m });
+  }
+  if (allMilestones.length) {
+    lines.push(`## Milestones across projects`);
+    lines.push('');
+    for (const m of allMilestones) {
+      const projectTickets = (byProject.get(m.project) || []).filter(t => t.milestone === m.id);
+      const done = projectTickets.filter(t => t.status === 'done').length;
+      const total = projectTickets.length;
+      const target = m.target_date ? ` (target ${m.target_date})` : '';
+      lines.push(`- **${m.project}** ${m.id} — ${m.title}${target}: ${done}/${total} done`);
+    }
+    lines.push('');
+  }
+
+  lines.push(`## Per-project rollup`);
+  lines.push('');
+  for (const p of projects) {
+    const tx = byProject.get(p.slug) || [];
+    const counts = tx.reduce((acc, t) => { acc[t.status] = (acc[t.status] || 0) + 1; return acc; }, {});
+    const summary = Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(' · ');
+    const ms = (milestones[p.slug] || []).length;
+    const dx = (docs[p.slug] || []).length;
+    const dc = (decisions[p.slug] || []).length;
+    lines.push(`- **${p.slug}** (${p.name}) — ${tx.length} tickets ${summary ? `(${summary})` : ''} · ${ms} milestone(s) · ${dx} doc(s) · ${dc} decision(s)`);
+    lines.push(`  - Path: \`${p.path}\``);
+    lines.push(`  - Index: \`${p.path}/${p.backlog_dir || 'backlog'}/INDEX.md\``);
+    lines.push(`  - Current: \`${p.path}/${p.backlog_dir || 'backlog'}/CURRENT\``);
+  }
+  lines.push('');
+  lines.push(`---`);
+  lines.push(`Run \`node bin/tix-sync\` for tabular view, \`--status=in_progress\`, \`--project=<slug>\`, or \`--json\`.`);
+  return lines.join('\n') + '\n';
+}
+
+function writeIfChanged(file, content) {
+  try {
+    if (fs.existsSync(file)) {
+      const cur = fs.readFileSync(file, 'utf8');
+      // Compare ignoring the auto-generated timestamp line
+      const stripTs = s => s.replace(/^Generated: .*$/m, '');
+      if (stripTs(cur) === stripTs(content)) return false;
+    }
+  } catch {}
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, 'utf8');
+  return true;
+}
+
+function runWriteIndex(projects) {
+  const { tickets, warnings, milestones, docs, decisions } = collectAll(projects);
+  for (const w of warnings) console.error(w);
+
+  const written = [];
+  for (const p of projects) {
+    const projectTickets = tickets.filter(t => t.project === p.slug);
+    const backlogDir = path.join(p.path, p.backlog_dir || 'backlog');
+    if (!fs.existsSync(backlogDir)) continue;
+    const idxPath = path.join(backlogDir, 'INDEX.md');
+    const curPath = path.join(backlogDir, 'CURRENT');
+    const extras = {
+      milestones: milestones[p.slug] || [],
+      docs: docs[p.slug] || [],
+      decisions: decisions[p.slug] || [],
+    };
+    if (writeIfChanged(idxPath, buildProjectIndex(p.slug, p.name, projectTickets, extras))) written.push(idxPath);
+    if (writeIfChanged(curPath, buildCurrentPointer(p.slug, projectTickets))) written.push(curPath);
+  }
+  if (writeIfChanged(HUB_INDEX, buildHubIndex(projects, tickets, milestones, docs, decisions))) written.push(HUB_INDEX);
+
+  if (written.length === 0) console.log('(indices already up-to-date)');
+  else { console.log('Wrote:'); written.forEach(f => console.log(`  ${f}`)); }
+}
+
+function runPrint(args, projects) {
+  const { tickets, warnings } = collectAll(projects, { project: args.project });
+  let rows = tickets;
+  if (args.status) rows = rows.filter(t => t.status === args.status.toLowerCase());
+  if (args.milestone) rows = rows.filter(t => t.milestone === args.milestone);
+
+  if (args.json) {
+    console.log(JSON.stringify({ projects: projects.map(p => p.slug), tickets: rows, warnings }, null, 2));
+    return;
+  }
+  for (const w of warnings) console.error(w);
+  if (rows.length === 0) { console.log('(no tickets)'); return; }
+
+  const STATUS_ORDER = { in_progress: 0, review: 1, todo: 2, blocked: 3, done: 4, cancelled: 5 };
+  rows.sort((a, b) => {
+    const sa = STATUS_ORDER[a.status] ?? 99;
+    const sb = STATUS_ORDER[b.status] ?? 99;
+    if (sa !== sb) return sa - sb;
+    if (a.project !== b.project) return a.project.localeCompare(b.project);
+    return String(a.id).localeCompare(String(b.id));
+  });
+
+  console.log(pad('PROJECT', 12) + pad('ID', 10) + pad('STATUS', 14) + pad('PRI', 5) + 'TITLE');
+  console.log('-'.repeat(80));
+  for (const r of rows) console.log(pad(r.project, 12) + pad(r.id, 10) + pad(r.status, 14) + pad(r.priority, 5) + r.title);
+  console.log('-'.repeat(80));
+  console.log(`${rows.length} ticket(s) across ${new Set(rows.map(r => r.project)).size} project(s)`);
+}
+
+function main() {
+  const args = parseArgs(process.argv);
+  const projects = loadRegistry();
+  if (args.writeIndex) runWriteIndex(projects);
+  else runPrint(args, projects);
+}
+
+main();

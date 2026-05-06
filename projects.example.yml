@@ -1,0 +1,11 @@
+# Example projects.yml — copy to projects.yml and fill in.
+# Or use `tix init <project-path>` to append entries automatically.
+
+projects:
+  - slug: example-project
+    name: Example Project
+    path: /absolute/path/to/example-project
+    backlog_dir: backlog              # default; override if Backlog.md was init'd elsewhere
+    tags: [python, llm]               # arbitrary, used for filtering
+    status: active                    # active | paused | archived
+    description: One-line summary of the project's purpose

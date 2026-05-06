@@ -1,0 +1,152 @@
+#!/usr/bin/env node
+// tix-init — onboard a new tracked project to the hub.
+// 1. Verify project dir exists.
+// 2. Run `backlog init` (if not already initialized).
+// 3. Register in projects.yml.
+// 4. Register MCP server with Claude Code (`claude mcp add`).
+// 5. Write project's .claude/settings.json with SessionStart hook.
+// 6. Augment project's CLAUDE.md with @-includes.
+// 7. Run tix-sync --write-index + tix-capabilities for the new project.
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+const yaml = require('js-yaml');
+
+const HUB_ROOT = path.resolve(__dirname, '..');
+const REGISTRY = path.join(HUB_ROOT, 'projects.yml');
+
+function parseArgs(argv) {
+  const args = { path: null, slug: null, name: null, tags: [] };
+  const rest = argv.slice(2);
+  for (const a of rest) {
+    if (a.startsWith('--slug=')) args.slug = a.slice(7);
+    else if (a.startsWith('--name=')) args.name = a.slice(7);
+    else if (a.startsWith('--tags=')) args.tags = a.slice(7).split(',').map(s => s.trim()).filter(Boolean);
+    else if (a === '-h' || a === '--help') { args.help = true; }
+    else if (!args.path) args.path = a;
+  }
+  return args;
+}
+
+function help() {
+  console.log(`tix-init — onboard a project to the hub
+
+Usage:
+  tix init <project-path> [--slug=<slug>] [--name=<name>] [--tags=tag1,tag2]
+
+Steps:
+  1. backlog init (if not already done)
+  2. Register in projects.yml
+  3. claude mcp add
+  4. Write .claude/settings.json
+  5. Augment CLAUDE.md
+  6. Generate INDEX, CURRENT, CAPABILITIES`);
+}
+
+function slugify(s) {
+  return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function runCmd(cmd, args, opts = {}) {
+  console.log(`> ${cmd} ${args.join(' ')}`);
+  const r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
+  if (r.status !== 0) throw new Error(`Command failed: ${cmd}`);
+}
+
+function tryCmd(cmd, args, opts = {}) {
+  console.log(`> ${cmd} ${args.join(' ')}`);
+  const r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
+  return r.status === 0;
+}
+
+function loadRegistry() {
+  if (!fs.existsSync(REGISTRY)) return { projects: [] };
+  return yaml.load(fs.readFileSync(REGISTRY, 'utf8')) || { projects: [] };
+}
+
+function saveRegistry(doc) {
+  fs.writeFileSync(REGISTRY, yaml.dump(doc, { lineWidth: 200 }), 'utf8');
+}
+
+function appendOrReplace(path_, marker, content) {
+  let cur = fs.existsSync(path_) ? fs.readFileSync(path_, 'utf8') : '';
+  if (cur.includes(marker)) return false;
+  fs.mkdirSync(path.dirname(path_), { recursive: true });
+  fs.writeFileSync(path_, cur + (cur && !cur.endsWith('\n') ? '\n' : '') + content, 'utf8');
+  return true;
+}
+
+async function main() {
+  const args = parseArgs(process.argv);
+  if (args.help || !args.path) { help(); process.exit(args.help ? 0 : 1); }
+
+  const projectPath = path.resolve(args.path);
+  if (!fs.existsSync(projectPath)) { console.error(`Path does not exist: ${projectPath}`); process.exit(1); }
+
+  const name = args.name || path.basename(projectPath);
+  const slug = args.slug || slugify(name);
+
+  console.log(`\n== tix init: ${name} (slug=${slug}, path=${projectPath}) ==\n`);
+
+  // 1. backlog init
+  const backlogDir = path.join(projectPath, 'backlog');
+  if (!fs.existsSync(backlogDir)) {
+    console.log('1) Running backlog init...');
+    runCmd('backlog', ['init', name, '--defaults', '--integration-mode', 'mcp'], { cwd: projectPath });
+  } else {
+    console.log('1) backlog/ already exists — skipping backlog init.');
+  }
+
+  // 2. projects.yml
+  const reg = loadRegistry();
+  reg.projects = reg.projects || [];
+  if (reg.projects.find(p => p.slug === slug)) {
+    console.log(`2) projects.yml already has slug "${slug}" — skipping.`);
+  } else {
+    reg.projects.push({ slug, name, path: projectPath, backlog_dir: 'backlog', tags: args.tags, status: 'active' });
+    saveRegistry(reg);
+    console.log(`2) Registered ${slug} in projects.yml.`);
+  }
+
+  // 3. claude mcp add
+  console.log('3) Registering MCP server...');
+  const mcpName = `${slug}-backlog`;
+  // Remove old entry if present
+  tryCmd('claude', ['mcp', 'remove', mcpName, '-s', 'user']);
+  if (!tryCmd('claude', ['mcp', 'add', mcpName, '-s', 'user', '-e', `BACKLOG_CWD=${projectPath}`, '--', 'backlog', 'mcp', 'start'])) {
+    console.warn(`   (mcp add failed — manual: claude mcp add ${mcpName} -s user -e BACKLOG_CWD="${projectPath}" -- backlog mcp start)`);
+  }
+
+  // 4. .claude/settings.json
+  const settingsPath = path.join(projectPath, '.claude', 'settings.json');
+  const cmd = `node ${path.join(HUB_ROOT, 'bin', 'tix-sync')} --write-index >/dev/null 2>&1; node ${path.join(HUB_ROOT, 'bin', 'tix-capabilities')} '${projectPath}' >/dev/null 2>&1; true`;
+  const settings = {
+    hooks: {
+      SessionStart: [{
+        hooks: [{ type: 'command', command: cmd }],
+      }],
+    },
+  };
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  console.log(`4) Wrote ${settingsPath}.`);
+
+  // 5. CLAUDE.md augmentation
+  const claudeMdPath = path.join(projectPath, 'CLAUDE.md');
+  const includeBlock = `\n## Active ticket\n\n@backlog/CURRENT\n\n## Backlog index\n\n@backlog/INDEX.md\n\n## Capabilities\n\n@.claude/CAPABILITIES.md\n\n<!-- All three files regenerated automatically on session start. Don't edit by hand. -->\n`;
+  if (appendOrReplace(claudeMdPath, '@backlog/CURRENT', includeBlock)) {
+    console.log(`5) Augmented ${claudeMdPath}.`);
+  } else {
+    console.log(`5) ${claudeMdPath} already references @backlog/CURRENT — skipping.`);
+  }
+
+  // 6. Generate
+  console.log('6) Generating indices and capabilities...');
+  runCmd(process.execPath, [path.join(HUB_ROOT, 'bin', 'tix-sync'), '--write-index']);
+  runCmd(process.execPath, [path.join(HUB_ROOT, 'bin', 'tix-capabilities'), projectPath]);
+
+  console.log(`\nDone. Open Claude Code in ${projectPath} — INDEX, CURRENT, CAPABILITIES auto-load.`);
+}
+
+main().catch(e => { console.error(e.message); process.exit(1); });

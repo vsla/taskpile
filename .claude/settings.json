@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /Users/victor/Dev/tix-hub/bin/tix-sync --write-index >/dev/null 2>&1; node /Users/victor/Dev/tix-hub/bin/tix-capabilities --all >/dev/null 2>&1; true"
+          }
+        ]
+      }
+    ]
+  }
+}

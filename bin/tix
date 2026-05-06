@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// tix — single-entry dispatcher. Routes to tix-sync, tix-recur, tix-capabilities, tix-init.
+
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const SUBCOMMANDS = {
+  sync: 'tix-sync',
+  recur: 'tix-recur',
+  capabilities: 'tix-capabilities',
+  caps: 'tix-capabilities',
+  init: 'tix-init',
+};
+
+function help() {
+  console.log(`tix — central tracker for AI-driven projects
+
+Usage:
+  tix sync [--status=<s>] [--project=<slug>] [--milestone=<id>] [--json]
+  tix sync --write-index
+  tix recur list [--project=<slug>]
+  tix recur run <recipe> --project=<slug>
+  tix capabilities <project-path> | --all
+  tix init <project-path> [--slug=<slug>] [--name=<name>] [--tags=tag1,tag2]
+  tix help
+
+Aliases:
+  tix caps = tix capabilities
+
+Subcommands forward all flags. See \`tix <cmd> --help\` for details.`);
+}
+
+const cmd = process.argv[2];
+if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') {
+  help();
+  process.exit(cmd ? 0 : 1);
+}
+
+const target = SUBCOMMANDS[cmd];
+if (!target) {
+  console.error(`Unknown subcommand: ${cmd}`);
+  help();
+  process.exit(1);
+}
+
+const script = path.join(__dirname, target);
+const result = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { stdio: 'inherit' });
+process.exit(result.status ?? 1);
