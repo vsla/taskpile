@@ -132,10 +132,21 @@ node bin/tix-sync --json                   # machine-readable
 
 Group tickets into v1 / v2 / v3 etc. Each milestone has a goal, target date, and exit criteria.
 
-- **Milestone files**: `<project>/backlog/milestones/<id> - <name>.md`. Frontmatter: `id, title, status (active|completed|cancelled), target_date, created_date`. Body: Goal, Scope (in/out), Exit criteria.
+- **Milestone files**: `<project>/backlog/milestones/<id> - <name>.md`. Frontmatter: `id, title, status (active|planned|completed|cancelled|archived), target_date, created_date`. Body must include a `## Goal` (or `## Objective` / `## Objetivo`) section — the first paragraph after that heading is surfaced in INDEX as the milestone summary.
 - **Assign a ticket**: `backlog task create "..." --milestone <id>` or `backlog task edit <id> --milestone <id>`. Backlog.md has first-class milestone support.
 - **List**: `backlog milestone list` (per project) or `node bin/tix-sync --milestone=<id>` (cross-repo).
-- **Progress** appears in `backlog/INDEX.md` "By milestone" section + hub `INDEX.md` "Milestones across projects".
+- **Progress** appears in `backlog/INDEX.md` "Open milestones" section + hub `INDEX.md` "Open milestones across projects". Each entry shows ASCII progress bar + counts + goal summary + attached docs/decisions.
+
+### Open by default
+
+INDEX shows only **open** milestones (status not `completed`/`cancelled`/`archived`/`closed`). Closed ones are counted in a footnote. Pass `--all-milestones` to `tix sync --write-index` to include closed in INDEX output.
+
+### Attaching docs / decisions to a milestone
+
+Add `milestone: <id>` frontmatter to any doc in `backlog/docs/` or decision in `backlog/decisions/`. They surface under that milestone's INDEX section as `Docs:` / `Decisions:` lines. Use this for:
+- A milestone objective / scope expansion doc (`doc-N - <ms-id> Objective.md`)
+- Playtest / retrospective ADR at milestone close
+- Long-form scope decisions that don't fit the milestone file body
 
 ## Recipes vs routines
 
