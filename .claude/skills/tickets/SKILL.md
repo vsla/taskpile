@@ -141,6 +141,23 @@ Group tickets into v1 / v2 / v3 etc. Each milestone has a goal, target date, and
 
 INDEX shows only **open** milestones (status not `completed`/`cancelled`/`archived`/`closed`). Closed ones are counted in a footnote. Pass `--all-milestones` to `tix sync --write-index` to include closed in INDEX output.
 
+### Showing milestone tag on kanban rows
+
+By default, ticket rows in INDEX kanban sections (In Progress / Review / Blocked / To Do / Done) hide the milestone — labels and priority are noisy enough.
+
+Enable per-run:
+```bash
+tix sync --write-index --show-milestones
+```
+
+Or per-project sticky in `projects.yml`:
+```yaml
+- slug: jogos
+  show_milestone_in_kanban: true
+```
+
+When enabled, each row gets ` _(milestone-id)_` appended.
+
 ### Attaching docs / decisions to a milestone
 
 Add `milestone: <id>` frontmatter to any doc in `backlog/docs/` or decision in `backlog/decisions/`. They surface under that milestone's INDEX section as `Docs:` / `Decisions:` lines. Use this for:

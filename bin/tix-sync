@@ -14,7 +14,7 @@ const DONE_TAIL = 10;
 const TODO_HEAD = 20;
 
 function parseArgs(argv) {
-  const args = { status: null, project: null, milestone: null, json: false, writeIndex: false, allMilestones: false };
+  const args = { status: null, project: null, milestone: null, json: false, writeIndex: false, allMilestones: false, showMilestones: false };
   for (const a of argv.slice(2)) {
     if (a.startsWith('--status=')) args.status = a.slice(9);
     else if (a.startsWith('--project=')) args.project = a.slice(10);
@@ -22,15 +22,19 @@ function parseArgs(argv) {
     else if (a === '--json') args.json = true;
     else if (a === '--write-index') args.writeIndex = true;
     else if (a === '--all-milestones') args.allMilestones = true;
+    else if (a === '--show-milestones') args.showMilestones = true;
     else if (a === '-h' || a === '--help') {
       console.log(`tix-sync — aggregate tickets across tracked projects
 
 Usage:
   tix-sync [--status=<s>] [--project=<slug>] [--milestone=<id>] [--json]
-  tix-sync --write-index [--all-milestones]
-  tix-sync --all-milestones        # include closed milestones in INDEX output
+  tix-sync --write-index [--all-milestones] [--show-milestones]
 
-Reads projects.yml, walks each project's backlog dir.
+Flags:
+  --all-milestones    include closed milestones in INDEX
+  --show-milestones   show milestone tag on each ticket in INDEX kanban sections
+                      (default hidden; can also be enabled per-project in
+                      projects.yml: show_milestone_in_kanban: true)
 
 By default, INDEX shows only open milestones (status not in completed/cancelled/archived).`);
       process.exit(0);
@@ -203,10 +207,11 @@ function collectAll(projects, filter = {}) {
   return { tickets: all, warnings, milestones: milestonesByProject, docs: docsByProject, decisions: decisionsByProject };
 }
 
-function fmtRow(t) {
+function fmtRow(t, opts = {}) {
   const labels = t.labels && t.labels.length ? ` [${t.labels.join(',')}]` : '';
   const pri = t.priority ? `[${t.priority}] ` : '';
-  return `- ${t.id} ${pri}${t.title}${labels}`;
+  const ms = opts.showMilestone && t.milestone ? ` _(${t.milestone})_` : '';
+  return `- ${t.id} ${pri}${t.title}${labels}${ms}`;
 }
 
 function summarizeByMilestone(tickets) {
@@ -222,6 +227,8 @@ function summarizeByMilestone(tickets) {
 }
 
 function buildProjectIndex(projectSlug, projectName, tickets, extras = {}, opts = {}) {
+  const showMs = !!(opts.showMilestones || extras.showMilestoneInKanban);
+  const fr = (t) => fmtRow(t, { showMilestone: showMs });
   const inProg = tickets.filter(t => t.status === 'in_progress');
   const review = tickets.filter(t => t.status === 'review');
   const blocked = tickets.filter(t => t.status === 'blocked');
@@ -246,25 +253,25 @@ function buildProjectIndex(projectSlug, projectName, tickets, extras = {}, opts 
   lines.push('');
   if (inProg.length) {
     lines.push(`## In Progress (${inProg.length})`);
-    inProg.forEach(t => lines.push(fmtRow(t)));
+    inProg.forEach(t => lines.push(fr(t)));
     lines.push('');
   }
   if (review.length) {
     lines.push(`## Review (${review.length})`);
-    review.forEach(t => lines.push(fmtRow(t)));
+    review.forEach(t => lines.push(fr(t)));
     lines.push('');
   }
   if (blocked.length) {
     lines.push(`## Blocked (${blocked.length})`);
-    blocked.forEach(t => lines.push(fmtRow(t)));
+    blocked.forEach(t => lines.push(fr(t)));
     lines.push('');
   }
   lines.push(`## To Do — top ${TODO_HEAD} by priority (${totalTodo} total)`);
-  if (todo.length) todo.forEach(t => lines.push(fmtRow(t)));
+  if (todo.length) todo.forEach(t => lines.push(fr(t)));
   else lines.push('- (none)');
   lines.push('');
   lines.push(`## Recently Done — last ${DONE_TAIL} (${totalDone} total)`);
-  if (done.length) done.forEach(t => lines.push(`- ${t.id} ${t.title}`));
+  if (done.length) done.forEach(t => lines.push(`- ${t.id} ${t.title}${showMs && t.milestone ? ` _(${t.milestone})_` : ''}`));
   else lines.push('- (none)');
   lines.push('');
 
@@ -487,6 +494,7 @@ function runWriteIndex(projects, opts = {}) {
       milestones: milestones[p.slug] || [],
       docs: docs[p.slug] || [],
       decisions: decisions[p.slug] || [],
+      showMilestoneInKanban: !!p.show_milestone_in_kanban,
     };
     if (writeIfChanged(idxPath, buildProjectIndex(p.slug, p.name, projectTickets, extras, opts))) written.push(idxPath);
     if (writeIfChanged(curPath, buildCurrentPointer(p.slug, projectTickets))) written.push(curPath);
@@ -529,7 +537,7 @@ function runPrint(args, projects) {
 function main() {
   const args = parseArgs(process.argv);
   const projects = loadRegistry();
-  if (args.writeIndex) runWriteIndex(projects, { allMilestones: args.allMilestones });
+  if (args.writeIndex) runWriteIndex(projects, { allMilestones: args.allMilestones, showMilestones: args.showMilestones });
   else runPrint(args, projects);
 }
 
