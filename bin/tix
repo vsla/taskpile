@@ -10,6 +10,7 @@ const SUBCOMMANDS = {
   capabilities: 'tix-capabilities',
   caps: 'tix-capabilities',
   init: 'tix-init',
+  'bulk-milestone': 'tix-bulk-milestone',
 };
 
 function help() {
@@ -22,6 +23,7 @@ Usage:
   tix recur run <recipe> --project=<slug>
   tix capabilities <project-path> | --all
   tix init <project-path> [--slug=<slug>] [--name=<name>] [--tags=tag1,tag2]
+  tix bulk-milestone <milestone-id> --label=<label> [--project=<slug>] [--dry-run] [--overwrite]
   tix help
 
 Aliases:

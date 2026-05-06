@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// tix-bulk-milestone — bulk-bind tickets to a milestone by label match.
+// Useful when a project tagged tickets with `v1` labels before adopting milestone frontmatter.
+
+const fs = require('fs');
+const path = require('path');
+const yaml = require('js-yaml');
+const matter = require('gray-matter');
+const { execFileSync } = require('child_process');
+
+const HUB_ROOT = path.resolve(__dirname, '..');
+const REGISTRY = path.join(HUB_ROOT, 'projects.yml');
+
+function loadProjects() {
+  return (yaml.load(fs.readFileSync(REGISTRY, 'utf8')).projects || []);
+}
+
+function parseArgs(argv) {
+  const args = { milestoneId: null, label: null, project: null, dryRun: false, overwrite: false };
+  const rest = argv.slice(2);
+  if (!rest.length || rest[0] === '-h' || rest[0] === '--help') { args.help = true; return args; }
+  args.milestoneId = rest.shift();
+  for (const a of rest) {
+    if (a.startsWith('--label=')) args.label = a.slice(8);
+    else if (a.startsWith('--project=')) args.project = a.slice(10);
+    else if (a === '--dry-run') args.dryRun = true;
+    else if (a === '--overwrite') args.overwrite = true;
+  }
+  return args;
+}
+
+function help() {
+  console.log(`tix-bulk-milestone — bulk-bind tickets to a milestone
+
+Usage:
+  tix bulk-milestone <milestone-id> --label=<label> [--project=<slug>] [--dry-run] [--overwrite]
+
+For each ticket whose labels include <label>:
+  - If ticket has no milestone (or --overwrite is set), runs:
+    backlog task edit <id> --milestone <milestone-id>
+
+Flags:
+  --project=<slug>   restrict to one project (default: all in projects.yml)
+  --dry-run          show what would change, don't write
+  --overwrite        replace existing milestone field (default: skip if set)
+
+Example:
+  tix bulk-milestone milestone-v1 --label=v1 --project=jogos --dry-run`);
+}
+
+function walkTasks(backlogDir) {
+  const tasksDir = path.join(backlogDir, 'tasks');
+  if (!fs.existsSync(tasksDir)) return [];
+  return fs.readdirSync(tasksDir).filter(f => f.endsWith('.md')).map(f => path.join(tasksDir, f));
+}
+
+function ticketIdFromFilename(file) {
+  const base = path.basename(file, '.md');
+  const m = base.match(/^task-(\d+)/i);
+  return m ? `task-${m[1]}` : null;
+}
+
+function main() {
+  const args = parseArgs(process.argv);
+  if (args.help) { help(); process.exit(args.help === true ? 0 : 1); }
+  if (!args.milestoneId) { console.error('Missing <milestone-id>'); help(); process.exit(1); }
+  if (!args.label) { console.error('Missing --label=<label>'); help(); process.exit(1); }
+
+  const projects = loadProjects();
+  const targets = args.project ? projects.filter(p => p.slug === args.project) : projects;
+  if (!targets.length) { console.error(`No projects matched (slug=${args.project || 'all'})`); process.exit(1); }
+
+  let totalMatched = 0, totalChanged = 0, totalSkipped = 0;
+
+  for (const p of targets) {
+    const backlogDir = path.join(p.path, p.backlog_dir || 'backlog');
+    if (!fs.existsSync(backlogDir)) continue;
+
+    const files = walkTasks(backlogDir);
+    const matches = [];
+    for (const f of files) {
+      try {
+        const fm = matter(fs.readFileSync(f, 'utf8'));
+        const labels = Array.isArray(fm.data.labels) ? fm.data.labels.map(String) : [];
+        if (!labels.includes(args.label)) continue;
+        const tid = fm.data.id || ticketIdFromFilename(f);
+        if (!tid) continue;
+        const currentMs = fm.data.milestone || '';
+        matches.push({ file: f, id: tid, currentMs, labels });
+      } catch {}
+    }
+
+    console.log(`\n[${p.slug}] ${matches.length} ticket(s) match label "${args.label}":`);
+    totalMatched += matches.length;
+
+    for (const m of matches) {
+      const skip = m.currentMs && !args.overwrite;
+      const action = skip ? 'skip (already has milestone=' + m.currentMs + ')' :
+        (m.currentMs ? `replace ${m.currentMs} → ${args.milestoneId}` : `set milestone=${args.milestoneId}`);
+      console.log(`  ${m.id} ${m.labels.join(',')} — ${action}`);
+      if (skip) { totalSkipped++; continue; }
+
+      if (!args.dryRun) {
+        try {
+          execFileSync('backlog', ['task', 'edit', m.id, '--milestone', args.milestoneId], { cwd: p.path, stdio: 'pipe' });
+          totalChanged++;
+        } catch (e) {
+          console.error(`    ERROR editing ${m.id}: ${e.message.split('\n')[0]}`);
+        }
+      } else {
+        totalChanged++;
+      }
+    }
+  }
+
+  console.log(`\nSummary: matched ${totalMatched} · changed ${totalChanged} · skipped ${totalSkipped}${args.dryRun ? ' (dry-run)' : ''}`);
+  if (!args.dryRun && totalChanged > 0) {
+    console.log(`\nRun \`tix sync --write-index\` to refresh INDEX with new milestone bindings.`);
+  }
+}
+
+main();

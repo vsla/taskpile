@@ -196,6 +196,33 @@ Use Claude Code's `/schedule` skill. Pattern:
 
 **Hard rule**: routines never auto-promote tickets to `Done`. Final state of any routine run = `To Do` or `In Progress` for human review. Prevents junk content shipping unsupervised.
 
+## Doc structure (Confluence layer)
+
+When creating a new doc in `backlog/docs/`, **read the template first**:
+
+- Hub template: `/Users/victor/Dev/tix-hub/recipes/doc-template.md` — generic convention (filename, frontmatter, categories, body structure)
+- Project override (if exists): `<project>/backlog/docs/doc-N - Documentation conventions.md` — wins on conflict
+
+Filename: `doc-{N} - Title-In-Hyphens.md` — `{N}` = next int after last existing doc. ASCII-only filename slug; full Unicode title in frontmatter `title` and `# H1`.
+
+Required frontmatter:
+```yaml
+---
+id: doc-N
+title: Human-readable title
+type: other
+category: architecture | milestone | engineering | operations | product | meta | guide | reference | post-mortem
+milestone: milestone-v1     # optional — attaches to a milestone in INDEX
+created_date: 'YYYY-MM-DD HH:MM'
+---
+```
+
+Body: single `## Goal` / `## Description` start, `##` sections, no level skipping, link with URL-encoded spaces.
+
+Decision (ADR) vs doc:
+- Has trade-offs / "why we picked X over Y" → ADR in `backlog/decisions/`.
+- Reference / how-to / objective / runbook → doc in `backlog/docs/`.
+
 ## Docs (Confluence-like) + Decisions (ADRs)
 
 Each tracked project has two doc surfaces (Backlog.md created the dirs at init):
