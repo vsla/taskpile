@@ -6,7 +6,7 @@
   "author": "Victor Attar",
   "repository": {
     "type": "git",
-    "url": "https://github.com/REPLACE_ME/taskpile.git"
+    "url": "https://github.com/vsla/taskpile.git"
   },
   "keywords": [
     "tickets",
