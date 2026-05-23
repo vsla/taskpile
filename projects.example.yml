@@ -1,5 +1,5 @@
 # Example projects.yml — copy to projects.yml and fill in.
-# Or use `tix init <project-path>` to append entries automatically.
+# Or use `taskpile init <project-path>` to append entries automatically.
 
 projects:
   - slug: example-project

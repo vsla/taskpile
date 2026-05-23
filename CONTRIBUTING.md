@@ -9,10 +9,10 @@ git clone <fork>
 cd <repo>
 npm install
 npm i -g backlog.md      # peer requirement
-chmod +x bin/tix bin/tix-*
+chmod +x bin/taskpile bin/taskpile-*
 ```
 
-Use the hub itself as a tracked project (`tix init .`) to dogfood changes.
+Use the hub itself as a tracked project (`taskpile init .`) to dogfood changes.
 
 ## Conventions
 
@@ -39,9 +39,9 @@ If you want one of these — start a discussion before opening a PR.
 ## PR checklist
 
 - [ ] Updated `CHANGELOG.md`.
-- [ ] If adding a CLI command, updated `bin/tix` dispatcher and README.
+- [ ] If adding a CLI command, updated `bin/taskpile` dispatcher and README.
 - [ ] If adding a skill section, updated both global skill and any sample project skill.
-- [ ] Smoke test: `tix init <tmpdir>` works end-to-end on a fresh project.
+- [ ] Smoke test: `taskpile init <tmpdir>` works end-to-end on a fresh project.
 
 ## Architecture decisions
 

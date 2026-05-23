@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tix-recur — clone a recipe template into a project's backlog as a new ticket.
+// taskpile-recur — clone a recipe template into a project's backlog as a new ticket.
 // Lookup order: <project>/backlog/recipes/<name>.md, then hub recipes/<name>.md.
 
 const fs = require('fs');
@@ -152,11 +152,11 @@ function parseArgs(argv) {
 function main() {
   const args = parseArgs(process.argv);
   if (!args.cmd || args.cmd === 'help') {
-    console.log(`tix-recur — clone a recipe template into a project's backlog
+    console.log(`taskpile-recur — clone a recipe template into a project's backlog
 
 Usage:
-  tix-recur list [--project=<slug>]
-  tix-recur run <recipe> --project=<slug>
+  taskpile-recur list [--project=<slug>]
+  taskpile-recur run <recipe> --project=<slug>
 
 Lookup order:
   1. <project>/backlog/recipes/<name>.md   (project-specific)
@@ -180,7 +180,7 @@ Title placeholders: {{date}}, {{week}}, {{iso_week}}.`);
   }
 
   if (args.cmd === 'run') {
-    if (!args.recipe) { console.error('Missing recipe name. Usage: tix-recur run <recipe> --project=<slug>'); process.exit(1); }
+    if (!args.recipe) { console.error('Missing recipe name. Usage: taskpile-recur run <recipe> --project=<slug>'); process.exit(1); }
     if (!args.project) { console.error('Missing --project=<slug>'); process.exit(1); }
     const project = findProject(args.project);
     runRecipe(args.recipe, project);

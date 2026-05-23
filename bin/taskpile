@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+// taskpile — single-entry dispatcher. Routes to taskpile-sync, taskpile-recur, taskpile-capabilities, taskpile-init.
+
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const SUBCOMMANDS = {
+  sync: 'taskpile-sync',
+  recur: 'taskpile-recur',
+  capabilities: 'taskpile-capabilities',
+  caps: 'taskpile-capabilities',
+  init: 'taskpile-init',
+  'bulk-milestone': 'taskpile-bulk-milestone',
+};
+
+function help() {
+  console.log(`taskpile — central tracker for AI-driven projects
+
+Usage:
+  taskpile sync [--status=<s>] [--project=<slug>] [--milestone=<id>] [--json]
+  taskpile sync --write-index
+  taskpile recur list [--project=<slug>]
+  taskpile recur run <recipe> --project=<slug>
+  taskpile capabilities <project-path> | --all
+  taskpile init <project-path> [--slug=<slug>] [--name=<name>] [--tags=tag1,tag2]
+  taskpile bulk-milestone <milestone-id> --label=<label> [--project=<slug>] [--dry-run] [--overwrite]
+  taskpile help
+
+Aliases:
+  taskpile caps = taskpile capabilities
+
+Subcommands forward all flags. See \`taskpile <cmd> --help\` for details.`);
+}
+
+const cmd = process.argv[2];
+if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') {
+  help();
+  process.exit(cmd ? 0 : 1);
+}
+
+const target = SUBCOMMANDS[cmd];
+if (!target) {
+  console.error(`Unknown subcommand: ${cmd}`);
+  help();
+  process.exit(1);
+}
+
+const script = path.join(__dirname, target);
+const result = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { stdio: 'inherit' });
+process.exit(result.status ?? 1);

@@ -1,4 +1,4 @@
-# Claude instructions — tix-hub (central tracker hub)
+# Claude instructions — taskpile (central tracker hub)
 
 ## Live cross-project state
 
@@ -16,20 +16,20 @@ Central hub that tracks tickets across multiple AI-driven projects. **Tickets do
 
 ## When you are working in this repo
 
-You are not editing tickets. You are working on the **tracker itself**: the registry (`projects.yml`), the aggregation script (`bin/tix-sync`), shared conventions (`.claude/skills/tickets/SKILL.md`), or docs.
+You are not editing tickets. You are working on the **tracker itself**: the registry (`projects.yml`), the aggregation script (`bin/taskpile-sync`), shared conventions (`.claude/skills/tickets/SKILL.md`), or docs.
 
 ## Common requests + how to answer
 
 ### "What's the status across all projects?" / "Status report"
 
-Run `node bin/tix-sync` and summarize. Use flags:
+Run `node bin/taskpile-sync` and summarize. Use flags:
 - `--status=in_progress` — currently active work
 - `--status=todo` — backlog
 - `--project=<slug>` — single project filter
 
 ### "List tickets in <project>"
 
-Either: `node bin/tix-sync --project=<slug>`, or `cd` into the project's path (from `projects.yml`) and use `backlog task list`.
+Either: `node bin/taskpile-sync --project=<slug>`, or `cd` into the project's path (from `projects.yml`) and use `backlog task list`.
 
 ### "Create a ticket in <project>"
 
@@ -43,11 +43,11 @@ Don't write ticket .md files into this repo.
 
 1. Confirm the project has Backlog.md initialized (`backlog/` dir exists, `backlog.config.yml` present).
 2. Add an entry to `projects.yml` with slug, name, absolute path, backlog_dir, tags, status.
-3. Run `node bin/tix-sync` to validate.
+3. Run `node bin/taskpile-sync` to validate.
 
 ### "What do we have to do next?"
 
-Run `tix-sync --status=todo` and `--status=in_progress` together. Group by project. Surface highest-priority unblocked items. If user is in a specific project, narrow with `--project`.
+Run `taskpile-sync --status=todo` and `--status=in_progress` together. Group by project. Surface highest-priority unblocked items. If user is in a specific project, narrow with `--project`.
 
 ## Project registry
 
@@ -56,7 +56,7 @@ Source of truth: `projects.yml`. Path field must be absolute. Path may contain s
 ## Files in this repo
 
 - `projects.yml` — registry of tracked projects
-- `bin/tix-sync` — Node aggregation CLI
+- `bin/taskpile-sync` — Node aggregation CLI
 - `.claude/skills/tickets/SKILL.md` — global ticket conventions (state machine, priorities, frontmatter, how Claude updates tickets in tracked projects)
 - `docs/ticket-schema.md` — long-term schema reference (not yet enforced)
 - `docs/mvp-roadmap.md` — phased build plan for hub (current = phase 1, CLI only)

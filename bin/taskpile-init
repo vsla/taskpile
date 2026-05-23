@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// tix-init — onboard a new tracked project to the hub.
+// taskpile-init — onboard a new tracked project to the hub.
 // 1. Verify project dir exists.
 // 2. Run `backlog init` (if not already initialized).
 // 3. Register in projects.yml.
 // 4. Register MCP server with Claude Code (`claude mcp add`).
 // 5. Write project's .claude/settings.json with SessionStart hook.
 // 6. Augment project's CLAUDE.md with @-includes.
-// 7. Run tix-sync --write-index + tix-capabilities for the new project.
+// 7. Run taskpile-sync --write-index + taskpile-capabilities for the new project.
 
 const fs = require('fs');
 const path = require('path');
@@ -30,10 +30,10 @@ function parseArgs(argv) {
 }
 
 function help() {
-  console.log(`tix-init — onboard a project to the hub
+  console.log(`taskpile-init — onboard a project to the hub
 
 Usage:
-  tix init <project-path> [--slug=<slug>] [--name=<name>] [--tags=tag1,tag2]
+  taskpile init <project-path> [--slug=<slug>] [--name=<name>] [--tags=tag1,tag2]
 
 Steps:
   1. backlog init (if not already done)
@@ -87,7 +87,7 @@ async function main() {
   const name = args.name || path.basename(projectPath);
   const slug = args.slug || slugify(name);
 
-  console.log(`\n== tix init: ${name} (slug=${slug}, path=${projectPath}) ==\n`);
+  console.log(`\n== taskpile init: ${name} (slug=${slug}, path=${projectPath}) ==\n`);
 
   // 1. backlog init
   const backlogDir = path.join(projectPath, 'backlog');
@@ -120,7 +120,7 @@ async function main() {
 
   // 4. .claude/settings.json
   const settingsPath = path.join(projectPath, '.claude', 'settings.json');
-  const cmd = `node ${path.join(HUB_ROOT, 'bin', 'tix-sync')} --write-index >/dev/null 2>&1; node ${path.join(HUB_ROOT, 'bin', 'tix-capabilities')} '${projectPath}' >/dev/null 2>&1; true`;
+  const cmd = `node ${path.join(HUB_ROOT, 'bin', 'taskpile-sync')} --write-index >/dev/null 2>&1; node ${path.join(HUB_ROOT, 'bin', 'taskpile-capabilities')} '${projectPath}' >/dev/null 2>&1; true`;
   const settings = {
     hooks: {
       SessionStart: [{
@@ -143,8 +143,8 @@ async function main() {
 
   // 6. Generate
   console.log('6) Generating indices and capabilities...');
-  runCmd(process.execPath, [path.join(HUB_ROOT, 'bin', 'tix-sync'), '--write-index']);
-  runCmd(process.execPath, [path.join(HUB_ROOT, 'bin', 'tix-capabilities'), projectPath]);
+  runCmd(process.execPath, [path.join(HUB_ROOT, 'bin', 'taskpile-sync'), '--write-index']);
+  runCmd(process.execPath, [path.join(HUB_ROOT, 'bin', 'taskpile-capabilities'), projectPath]);
 
   console.log(`\nDone. Open Claude Code in ${projectPath} — INDEX, CURRENT, CAPABILITIES auto-load.`);
 }

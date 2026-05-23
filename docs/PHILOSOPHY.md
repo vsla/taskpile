@@ -36,7 +36,7 @@ So this project does **not** invent a new ticket format. It builds the layer Bac
 
 ### 1. Files are the source of truth. Everything else is derived.
 
-`tix sync` reads markdown, writes `INDEX.md`. The hub never owns ticket data. Wipe the hub, lose nothing.
+`taskpile sync` reads markdown, writes `INDEX.md`. The hub never owns ticket data. Wipe the hub, lose nothing.
 
 ### 2. The LLM should arrive with full context.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tix-bulk-milestone — bulk-bind tickets to a milestone by label match.
+// taskpile-bulk-milestone — bulk-bind tickets to a milestone by label match.
 // Useful when a project tagged tickets with `v1` labels before adopting milestone frontmatter.
 
 const fs = require('fs');
@@ -30,10 +30,10 @@ function parseArgs(argv) {
 }
 
 function help() {
-  console.log(`tix-bulk-milestone — bulk-bind tickets to a milestone
+  console.log(`taskpile-bulk-milestone — bulk-bind tickets to a milestone
 
 Usage:
-  tix bulk-milestone <milestone-id> --label=<label> [--project=<slug>] [--dry-run] [--overwrite]
+  taskpile bulk-milestone <milestone-id> --label=<label> [--project=<slug>] [--dry-run] [--overwrite]
 
 For each ticket whose labels include <label>:
   - If ticket has no milestone (or --overwrite is set), runs:
@@ -45,7 +45,7 @@ Flags:
   --overwrite        replace existing milestone field (default: skip if set)
 
 Example:
-  tix bulk-milestone milestone-v1 --label=v1 --project=jogos --dry-run`);
+  taskpile bulk-milestone milestone-v1 --label=v1 --project=jogos --dry-run`);
 }
 
 function walkTasks(backlogDir) {
@@ -115,7 +115,7 @@ function main() {
 
   console.log(`\nSummary: matched ${totalMatched} · changed ${totalChanged} · skipped ${totalSkipped}${args.dryRun ? ' (dry-run)' : ''}`);
   if (!args.dryRun && totalChanged > 0) {
-    console.log(`\nRun \`tix sync --write-index\` to refresh INDEX with new milestone bindings.`);
+    console.log(`\nRun \`taskpile sync --write-index\` to refresh INDEX with new milestone bindings.`);
   }
 }
 

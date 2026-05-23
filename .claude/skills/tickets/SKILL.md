@@ -1,11 +1,11 @@
 ---
 name: tickets
-description: Global ticket conventions for projects tracked by tix-hub hub. Triggers when user asks about tickets, tasks, status, what's next, or wants to create/move/list work items in any tracked project. Auto-applies in the central hub and in any project listed in projects.yml.
+description: Global ticket conventions for projects tracked by taskpile hub. Triggers when user asks about tickets, tasks, status, what's next, or wants to create/move/list work items in any tracked project. Auto-applies in the central hub and in any project listed in projects.yml.
 ---
 
 # Tickets — global conventions
 
-This skill defines the shared rules for managing tickets in any project tracked by the tix-hub hub. Each tracked project may add a project-specific layer at `<project>/.claude/skills/tickets/SKILL.md` (epic taxonomy, priority rules, language). When both exist, the project layer overrides the global on conflict.
+This skill defines the shared rules for managing tickets in any project tracked by the taskpile hub. Each tracked project may add a project-specific layer at `<project>/.claude/skills/tickets/SKILL.md` (epic taxonomy, priority rules, language). When both exist, the project layer overrides the global on conflict.
 
 ## Triggers
 
@@ -20,7 +20,7 @@ This skill defines the shared rules for managing tickets in any project tracked 
 Tickets are markdown files inside each tracked project's `backlog/` dir, managed by [Backlog.md](https://github.com/MrLesk/Backlog.md). They do **not** live in the hub. The hub only aggregates.
 
 - In a tracked project: use `backlog task ...` CLI or the project's MCP server (`backlog` MCP, exposed by `backlog mcp start`).
-- In the hub: read-only via `node bin/tix-sync`.
+- In the hub: read-only via `node bin/taskpile-sync`.
 
 ## State machine
 
@@ -111,10 +111,10 @@ backlog board                              # ASCII kanban
 backlog browser                            # web kanban (drag-drop)
 
 # From the hub
-node bin/tix-sync                          # all projects
-node bin/tix-sync --status=in_progress
-node bin/tix-sync --project=<slug>
-node bin/tix-sync --json                   # machine-readable
+node bin/taskpile-sync                          # all projects
+node bin/taskpile-sync --status=in_progress
+node bin/taskpile-sync --project=<slug>
+node bin/taskpile-sync --json                   # machine-readable
 ```
 
 ## When to create a new ticket vs inline TODO
@@ -125,7 +125,7 @@ node bin/tix-sync --json                   # machine-readable
 
 ## Hub vs project boundary
 
-- In hub (`/Users/victor/Dev/tix-hub`): never write ticket .md files. Edit registry, sync script, conventions.
+- In hub (`/Users/victor/Dev/taskpile`): never write ticket .md files. Edit registry, sync script, conventions.
 - In tracked project: never edit the hub's `projects.yml` or sync script. Edit tickets via `backlog`.
 
 ## Milestones (versions / releases)
@@ -134,12 +134,12 @@ Group tickets into v1 / v2 / v3 etc. Each milestone has a goal, target date, and
 
 - **Milestone files**: `<project>/backlog/milestones/<id> - <name>.md`. Frontmatter: `id, title, status (active|planned|completed|cancelled|archived), target_date, created_date`. Body must include a `## Goal` (or `## Objective` / `## Objetivo`) section — the first paragraph after that heading is surfaced in INDEX as the milestone summary.
 - **Assign a ticket**: `backlog task create "..." --milestone <id>` or `backlog task edit <id> --milestone <id>`. Backlog.md has first-class milestone support.
-- **List**: `backlog milestone list` (per project) or `node bin/tix-sync --milestone=<id>` (cross-repo).
+- **List**: `backlog milestone list` (per project) or `node bin/taskpile-sync --milestone=<id>` (cross-repo).
 - **Progress** appears in `backlog/INDEX.md` "Open milestones" section + hub `INDEX.md` "Open milestones across projects". Each entry shows ASCII progress bar + counts + goal summary + attached docs/decisions.
 
 ### Open by default
 
-INDEX shows only **open** milestones (status not `completed`/`cancelled`/`archived`/`closed`). Closed ones are counted in a footnote. Pass `--all-milestones` to `tix sync --write-index` to include closed in INDEX output.
+INDEX shows only **open** milestones (status not `completed`/`cancelled`/`archived`/`closed`). Closed ones are counted in a footnote. Pass `--all-milestones` to `taskpile sync --write-index` to include closed in INDEX output.
 
 ### Showing milestone tag on kanban rows
 
@@ -147,7 +147,7 @@ By default, ticket rows in INDEX kanban sections (In Progress / Review / Blocked
 
 Enable per-run:
 ```bash
-tix sync --write-index --show-milestones
+taskpile sync --write-index --show-milestones
 ```
 
 Or per-project sticky in `projects.yml`:
@@ -171,7 +171,7 @@ Both = recurring work. Different trigger model.
 
 | | Recipe | Routine |
 |---|---|---|
-| Trigger | Manual (`tix-recur run`) | Cron (Claude Code `/schedule`) |
+| Trigger | Manual (`taskpile-recur run`) | Cron (Claude Code `/schedule`) |
 | Supervision | Always supervised | Autonomous |
 | Output | New ticket only | New ticket + chained automation (validation, generation, etc.) |
 | Risk | Low | Higher (unsupervised AI work) |
@@ -179,20 +179,20 @@ Both = recurring work. Different trigger model.
 
 ### Recipes
 
-Templates at `<project>/backlog/recipes/<name>.md` (project-specific) or `/Users/victor/Dev/tix-hub/recipes/<name>.md` (hub-level fallback). Frontmatter: `recipe, title (supports {{date}}, {{week}}, {{iso_week}}), priority, labels, milestone`. Body: Description, Acceptance criteria, Claude instructions.
+Templates at `<project>/backlog/recipes/<name>.md` (project-specific) or `/Users/victor/Dev/taskpile/recipes/<name>.md` (hub-level fallback). Frontmatter: `recipe, title (supports {{date}}, {{week}}, {{iso_week}}), priority, labels, milestone`. Body: Description, Acceptance criteria, Claude instructions.
 
 ```bash
-tix-recur list --project=<slug>
-tix-recur run <name> --project=<slug>
+taskpile-recur list --project=<slug>
+taskpile-recur run <name> --project=<slug>
 ```
 
-`tix-recur` clones recipe → new ticket via `backlog task create`, sets milestone/priority/labels, adds `recipe-<name>` label for provenance.
+`taskpile-recur` clones recipe → new ticket via `backlog task create`, sets milestone/priority/labels, adds `recipe-<name>` label for provenance.
 
 ### Routines
 
 Use Claude Code's `/schedule` skill. Pattern:
 
-> /schedule every Monday 9:00 — Run `node /Users/victor/Dev/tix-hub/bin/tix-recur run weekly-scenario --project=jogos`. Then run `python3 validate.py` and `python3 generate.py` for the new scenario. Append outcome to the created ticket's Work log. **Leave status as "To Do" for human review.**
+> /schedule every Monday 9:00 — Run `node /Users/victor/Dev/taskpile/bin/taskpile-recur run weekly-scenario --project=jogos`. Then run `python3 validate.py` and `python3 generate.py` for the new scenario. Append outcome to the created ticket's Work log. **Leave status as "To Do" for human review.**
 
 **Hard rule**: routines never auto-promote tickets to `Done`. Final state of any routine run = `To Do` or `In Progress` for human review. Prevents junk content shipping unsupervised.
 
@@ -200,7 +200,7 @@ Use Claude Code's `/schedule` skill. Pattern:
 
 When creating a new doc in `backlog/docs/`, **read the template first**:
 
-- Hub template: `/Users/victor/Dev/tix-hub/recipes/doc-template.md` — generic convention (filename, frontmatter, categories, body structure)
+- Hub template: `/Users/victor/Dev/taskpile/recipes/doc-template.md` — generic convention (filename, frontmatter, categories, body structure)
 - Project override (if exists): `<project>/backlog/docs/doc-N - Documentation conventions.md` — wins on conflict
 
 Filename: `doc-{N} - Title-In-Hyphens.md` — `{N}` = next int after last existing doc. ASCII-only filename slug; full Unicode title in frontmatter `title` and `# H1`.
@@ -245,7 +245,7 @@ Both surface in `backlog/INDEX.md` (DOCS / DECISIONS sections) and roll up to hu
 
 ## Discoverability — what can Claude do here?
 
-Each tracked project has `<project>/.claude/CAPABILITIES.md` (auto-generated by `tix-capabilities`, refreshed on session start). Lists:
+Each tracked project has `<project>/.claude/CAPABILITIES.md` (auto-generated by `taskpile-capabilities`, refreshed on session start). Lists:
 - Skills available + trigger phrases
 - Slash commands
 - MCP servers
@@ -266,4 +266,4 @@ If unsure what tools/skills exist, read `CAPABILITIES.md` first. Don't guess.
      tags: [...]
      status: active
    ```
-3. Run `node bin/tix-sync` to verify it picks up tickets.
+3. Run `node bin/taskpile-sync` to verify it picks up tickets.

@@ -1,12 +1,12 @@
 {
-  "name": "tix-hub",
+  "name": "taskpile",
   "version": "0.1.0",
   "description": "AI-native project tracking. Markdown tickets in each repo, central hub aggregates them. Built on Backlog.md.",
   "license": "MIT",
   "author": "Victor Attar",
   "repository": {
     "type": "git",
-    "url": "https://github.com/REPLACE_ME/tix.git"
+    "url": "https://github.com/REPLACE_ME/taskpile.git"
   },
   "keywords": [
     "tickets",
@@ -20,15 +20,15 @@
     "markdown"
   ],
   "bin": {
-    "tix": "bin/tix",
-    "tix-sync": "bin/tix-sync",
-    "tix-recur": "bin/tix-recur",
-    "tix-capabilities": "bin/tix-capabilities",
-    "tix-init": "bin/tix-init"
+    "taskpile": "bin/taskpile",
+    "taskpile-sync": "bin/taskpile-sync",
+    "taskpile-recur": "bin/taskpile-recur",
+    "taskpile-capabilities": "bin/taskpile-capabilities",
+    "taskpile-init": "bin/taskpile-init"
   },
   "scripts": {
-    "sync": "node bin/tix-sync",
-    "tix": "node bin/tix"
+    "sync": "node bin/taskpile-sync",
+    "taskpile": "node bin/taskpile"
   },
   "files": [
     "bin/",

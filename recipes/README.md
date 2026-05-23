@@ -1,13 +1,13 @@
 # Hub-level recipes (cross-project templates)
 
-Recipes here are templates **any** tracked project can clone via `tix-recur`. Project-specific recipes live in each project's own `backlog/recipes/` and take precedence.
+Recipes here are templates **any** tracked project can clone via `taskpile-recur`. Project-specific recipes live in each project's own `backlog/recipes/` and take precedence.
 
 ## Lookup order
 
-`tix-recur run <name> --project=<slug>` searches in this order:
+`taskpile-recur run <name> --project=<slug>` searches in this order:
 
 1. `<project>/backlog/recipes/<name>.md`
-2. `/Users/victor/Dev/tix-hub/recipes/<name>.md`
+2. `/Users/victor/Dev/taskpile/recipes/<name>.md`
 
 First match wins.
 
@@ -36,7 +36,7 @@ Step-by-step guidance for the LLM that will pick up the cloned ticket.
 
 1. Decide scope: project-only vs cross-project. Use `<project>/backlog/recipes/` for project-only.
 2. Copy the structure above. Fill all sections.
-3. Test: `tix-recur run <name> --project=<slug>` → verify ticket created with correct frontmatter and body.
+3. Test: `taskpile-recur run <name> --project=<slug>` → verify ticket created with correct frontmatter and body.
 
 ## Title placeholders
 
@@ -46,7 +46,7 @@ Step-by-step guidance for the LLM that will pick up the cloned ticket.
 
 ## Recipes vs routines
 
-- **Recipe** = manual trigger via `tix-recur run`. You stay in the loop.
+- **Recipe** = manual trigger via `taskpile-recur run`. You stay in the loop.
 - **Routine** = autonomous cron-driven Claude Code remote agent (`/schedule` skill). Routines often *invoke* recipes plus extra automation steps.
 
 See `.claude/skills/tickets/SKILL.md` for the full decision tree.
